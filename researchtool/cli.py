@@ -6,6 +6,7 @@ import nbformat as nbf
 import pandas as pd
 
 from .clean import clean_data
+from .report import write_change_report
 from .organize import detect_layout, inspect_sheet, organize, read_raw
 from .notebook import build_notebook
 
@@ -13,7 +14,7 @@ from .notebook import build_notebook
 def main() -> None:
     p = argparse.ArgumentParser(prog="researchtool", description="Organize data and build a Colab notebook")
     p.add_argument("data", help="CSV or Excel file")
-    p.add_argument("--group", required=not any(x in __import__("sys").argv for x in ("--inspect", "--tidy-out")))
+    p.add_argument("--group", required=not any(x in __import__("sys").argv for x in ("--inspect", "--tidy-out", "--report-out")))
     p.add_argument("--outcome")
     p.add_argument("--id")
     p.add_argument("--patient-col", help="column identifying the patient when rows are episodes")
@@ -27,6 +28,7 @@ def main() -> None:
     p.add_argument("--note-rows", help="override, 0-based, e.g. 1")
     p.add_argument("--data-start", type=int, help="override, 0-based first data row")
     p.add_argument("--codebook", help='JSON {"Sex": {"1": "Male", "0": "Female"}} (overrides/extends detected)')
+    p.add_argument("--report-out", help="write a before/after workbook showing how the sheet was fixed")
     p.add_argument("--tidy-out", help="write the organized+cleaned table and codebook to this .xlsx and stop")
     a = p.parse_args()
     path = Path(a.data)
@@ -47,6 +49,9 @@ def main() -> None:
     print("ORGANIZER\n  " + "\n  ".join(lay.log) + "\n")
     df, rep = clean_data(tidy, id_col=a.id, cluster_col=a.patient_col)
     print(rep)
+    if a.report_out:
+        write_change_report(a.report_out, raw_sheet, lay, tidy, df, rep)
+        print(f"Wrote {a.report_out}")
     if a.tidy_out:
         with pd.ExcelWriter(a.tidy_out) as xw:
             df.to_excel(xw, sheet_name="data", index=False)
