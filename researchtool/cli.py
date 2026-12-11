@@ -13,9 +13,10 @@ from .notebook import build_notebook
 def main() -> None:
     p = argparse.ArgumentParser(prog="researchtool", description="Organize data and build a Colab notebook")
     p.add_argument("data", help="CSV or Excel file")
-    p.add_argument("--group", required=True)
+    p.add_argument("--group", required=not any(x in __import__("sys").argv for x in ("--inspect", "--tidy-out")))
     p.add_argument("--outcome")
     p.add_argument("--id")
+    p.add_argument("--patient-col", help="column identifying the patient when rows are episodes")
     p.add_argument("--question", default="")
     p.add_argument("--design", default="cohort")
     p.add_argument("--title", default="Study analysis")
@@ -44,7 +45,7 @@ def main() -> None:
         lay.data_start = a.data_start
     tidy, lay = organize(raw_sheet, lay, json.loads(a.codebook) if a.codebook else None)
     print("ORGANIZER\n  " + "\n  ".join(lay.log) + "\n")
-    df, rep = clean_data(tidy, id_col=a.id)
+    df, rep = clean_data(tidy, id_col=a.id, cluster_col=a.patient_col)
     print(rep)
     if a.tidy_out:
         with pd.ExcelWriter(a.tidy_out) as xw:

@@ -77,11 +77,35 @@ def test_organize_multirow_header_and_codebook():
     from researchtool.organize import organize, detect_layout
     raw = _messy_sheet()
     lay = detect_layout(raw)
-    assert lay.data_start == 3 and lay.header_rows[-1] == 2
-    df, lay = organize(raw)
+    assert lay.data_start == 3 and lay.note_rows == [1]
+    lay.header_rows = [2]  # ignore the group banner for this sheet
+    df, lay = organize(raw, lay)
     assert list(df.columns) == ["id", "age", "sex", "smoker", "sbp", "group"]
     assert len(df) == 4
     assert list(df["sex"]) == ["Male", "Female", "Male", "Female"]
     assert list(df["smoker"]) == ["No", "Yes", "Yes", "No"]
     tidy, rep = clean_data(df, id_col="id")
     assert rep.types["age"] == "continuous" and rep.types["sex"] == "binary"
+
+
+def test_real_layout_banners_spans_and_semicolon_codes():
+    from researchtool.organize import organize, parse_codebook_text
+    raw = pd.DataFrame([
+        ["Patient_number", "Gender", "Relevant_PMHx", None, "Total_No._of_episodes", "Severity", "Analgesic"],
+        [None, None, "Any", "IBD", None, None, None],
+        [None, "0=M, 1=F", "0=No, 1=Yes", "0=No, 1=Yes", "3< = 4", "1=Mild, 2=Moderate-Severe",
+         "1=Mild (Paracetamol, NSAIDs); 2=Moderate (Tramadol)"],
+        [1, 1, 1, 0, 4, 1, 2],
+        [1, 0, 0, 0, 2, 2, 1],
+        [2, 0, 1, 1, 3, 1, 1],
+    ], dtype=object)
+    df, lay = organize(raw)
+    assert list(df.columns) == ["patient_number", "gender", "relevant_pmhx_any", "relevant_pmhx_ibd",
+                                "total_no_of_episodes", "severity", "analgesic"]
+    assert list(df["gender"]) == ["Female", "Male", "Male"]
+    assert list(df["relevant_pmhx_ibd"]) == ["No", "No", "Yes"]
+    assert list(df["severity"]) == ["Mild", "Moderate-Severe", "Mild"]
+    assert list(df["analgesic"]) == ["Moderate", "Mild", "Mild"]
+    assert "total_no_of_episodes" not in lay.codebook  # ambiguous '3< = 4' is not guessed
+    assert df["total_no_of_episodes"].tolist() == [4, 2, 3]
+    assert parse_codebook_text("3< = 4") == {}

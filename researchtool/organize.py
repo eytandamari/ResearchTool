@@ -63,7 +63,7 @@ def _looks_like_note(v: object) -> bool:
     if pd.isna(v):
         return False
     s = str(v).strip().lower()
-    return bool(re.search(r"\d\s*[=:]\s*\w|\w\s*=\s*\d|\b(yes|no)\b\s*/|0\s*/\s*1|1\s*/\s*0|\bcode|\bcoded|\bunits?\b|\(", s))
+    return bool(re.search(r"\d\s*[=:]\s*[a-z]|[a-z]\s*=\s*\d|\b(yes|no)\b\s*/|\b0\s*/\s*1\b|\b1\s*/\s*0\b", s))
 
 
 def detect_layout(raw: pd.DataFrame, max_scan: int = 12) -> Layout:
@@ -84,14 +84,13 @@ def detect_layout(raw: pd.DataFrame, max_scan: int = 12) -> Layout:
         lay.header_rows = []  # no header at all
         lay.log.append("No header rows found; columns will be named col_1, col_2, ...")
         return lay
-    # the row directly above data is the column-name row; earlier rows are descriptions/notes
-    lay.header_rows = [above[-1]]
-    for r in above[:-1]:
+    for r in above:
         cells = raw.iloc[r]
         nonempty = cells.notna().sum()
         note_share = sum(_looks_like_note(v) for v in cells) / max(nonempty, 1)
-        # a banner row (few cells, spanning groups) is context for names; a note row has coding hints
         (lay.note_rows if note_share >= 0.2 else lay.header_rows).append(r)
+    if not lay.header_rows:  # never leave the table without a name row
+        lay.header_rows.append(lay.note_rows.pop(0))
     lay.header_rows.sort()
     lay.note_rows.sort()
     lay.log.append(f"Detected header row(s) {lay.header_rows}, note row(s) {lay.note_rows}, data from row {data_start}")
@@ -100,47 +99,60 @@ def detect_layout(raw: pd.DataFrame, max_scan: int = 12) -> Layout:
 
 # ---- codebook parsing ---------------------------------------------------------------------------------
 
-_PAIR_CODE_FIRST = re.compile(r"(?<![\w.])(-?\d+(?:\.\d+)?)\s*[=:\-–]\s*([A-Za-z][A-Za-z _/]*?)(?=\s*[,;/)\n]|\s+-?\d+\s*[=:\-–]|$)")
+_CODE_START = re.compile(r"(?<![\w.<>])(-?\d+(?:\.\d+)?)\s*[=:\-–]\s*(?=[A-Za-z])")
 _PAIR_LABEL_FIRST = re.compile(r"([A-Za-z][A-Za-z _]*?)\s*[=:]\s*(-?\d+(?:\.\d+)?)(?![\d.])")
 _POSITIONAL = re.compile(r"(\d+(?:\s*/\s*\d+)+)\s*(?:=|:|for|-|–|means?|is|are)?\s*([A-Za-z][A-Za-z ]*(?:\s*/\s*[A-Za-z][A-Za-z ]*)+)", re.I)
+_ABBREV = {"m": "Male", "f": "Female", "y": "Yes", "n": "No"}
+
+
+def _label(x: str) -> str:
+    x = re.sub(r"\s*\(.*?\)", "", x).strip(" ,;.\n\t")
+    if x.lower() in _ABBREV:
+        return _ABBREV[x.lower()]
+    return x[:1].upper() + x[1:] if x.islower() else x
 
 
 def parse_codebook_text(text: str) -> dict[str, str]:
-    """'1=male, 0=female' | 'male=1 female=0' | '0/1 for female/male' | 'yes/no' -> {code: label}."""
+    """'1=male, 0=female' | 'male=1 female=0' | '0/1 for female/male' | '1=Mild (x, y); 2=Severe' -> {code: label}.
+    Returns {} when the note is not an unambiguous code list (e.g. '3< = 4'): the agent must ask the user."""
     if not text or pd.isna(text):
         return {}
     t = str(text)
     m = _POSITIONAL.search(t)
     if m:
         codes = [c.strip() for c in m.group(1).split("/")]
-        labels = [l.strip().title() for l in m.group(2).split("/")]
+        labels = [_label(l) for l in m.group(2).split("/")]
         if len(codes) == len(labels):
             return dict(zip(codes, labels))
-    pairs = {c.strip(): l.strip().title() for c, l in _PAIR_CODE_FIRST.findall(t)}
-    if len(pairs) >= 2:
-        return pairs
-    pairs = {c.strip(): l.strip().title() for l, c in _PAIR_LABEL_FIRST.findall(t)}
-    if len(pairs) >= 2:
-        return pairs
-    return {}
+    starts = list(_CODE_START.finditer(t))
+    if len(starts) >= 2:
+        out = {}
+        for i, m in enumerate(starts):
+            end = starts[i + 1].start() if i + 1 < len(starts) else len(t)
+            out[m.group(1)] = _label(t[m.end():end])
+        return out
+    pairs = {c.strip(): _label(l) for l, c in _PAIR_LABEL_FIRST.findall(t)}
+    return pairs if len(pairs) >= 2 else {}
 
 
 def _build_names(raw: pd.DataFrame, rows: list[int]) -> list[str]:
+    """Join header rows into one name per column. A banner cell (e.g. 'Relevant_PMHx') that spans several columns
+    is carried right, but only onto columns that have their own sub-header."""
     if not rows:
         return [f"col_{i + 1}" for i in range(raw.shape[1])]
     grid = raw.iloc[rows].copy()
-    grid = grid.ffill(axis=1) if len(rows) > 1 else grid  # merged banner cells span columns to the right
+    spanned = grid.ffill(axis=1) if len(rows) > 1 else grid
     names = []
     for j in range(raw.shape[1]):
-        parts = []
+        has_own = [pd.notna(grid.iloc[r, j]) and str(grid.iloc[r, j]).strip() != "" for r in range(len(rows))]
+        parts: list[str] = []
         for r in range(len(rows)):
-            v = grid.iloc[r, j]
+            v = grid.iloc[r, j] if has_own[r] else (spanned.iloc[r, j] if r < len(rows) - 1 and any(has_own[r + 1:]) else None)
             if pd.notna(v) and str(v).strip():
-                s = str(v).strip()
-                if not parts or parts[-1].lower() != s.lower():
-                    parts.append(s)
-        # when several rows exist, the last (column-name) row is what we want; banners only disambiguate dupes
-        names.append(parts[-1] if parts else f"col_{j + 1}")
+                sv = str(v).strip()
+                if not parts or parts[-1].lower() != sv.lower():
+                    parts.append(sv)
+        names.append("_".join(parts) if parts else f"col_{j + 1}")
     return names
 
 
@@ -163,7 +175,11 @@ def organize(raw: pd.DataFrame, layout: Layout | None = None, codebook: dict[str
 
     df = raw.iloc[lay.data_start:].reset_index(drop=True).copy()
     df.columns = final
-    df = df.dropna(how="all").dropna(axis=1, how="all")
+    df = df.dropna(how="all")
+    empty = [c for c in df.columns if df[c].isna().all()]
+    if empty:
+        lay.log.append(f"Removed {len(empty)} completely empty column(s): {empty}")
+        df = df.drop(columns=empty)
     lay.log.append(f"Built {len(final)} column names; {len(df)} data rows")
 
     # codebook: note rows + column-name text itself ("Sex (1=male, 0=female)")

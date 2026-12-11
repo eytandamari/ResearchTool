@@ -62,7 +62,7 @@ def _to_numeric_if_mostly(s: pd.Series, thresh: float = 0.9) -> pd.Series | None
     return None
 
 
-def clean_data(df: pd.DataFrame, id_col: str | None = None) -> tuple[pd.DataFrame, CleaningReport]:
+def clean_data(df: pd.DataFrame, id_col: str | None = None, cluster_col: str | None = None) -> tuple[pd.DataFrame, CleaningReport]:
     """Return (tidy dataframe, report). Never drops rows except exact duplicates (logged)."""
     rep = CleaningReport()
     df = df.copy()
@@ -105,6 +105,7 @@ def clean_data(df: pd.DataFrame, id_col: str | None = None) -> tuple[pd.DataFram
     for col in df.columns:
         s = df[col]
         if s.dtype == object or pd.api.types.is_string_dtype(s):
+            was_text = df[col].map(lambda v: isinstance(v, str)).any()
             s = _norm_strings(s)
             miss = s.str.lower().isin(MISSING_TOKENS)
             if miss.any():
@@ -116,7 +117,8 @@ def clean_data(df: pd.DataFrame, id_col: str | None = None) -> tuple[pd.DataFram
                     bad = s.notna() & num.isna()
                     if bad.any():
                         rep.flag(f"'{col}': non-numeric entries set to missing: {sorted(set(s[bad]))[:5]}")
-                    rep.add(f"'{col}': converted text to numbers")
+                    if was_text:
+                        rep.add(f"'{col}': converted text to numbers")
                     s = num
                 else:
                     low = s.str.lower()
@@ -140,7 +142,7 @@ def clean_data(df: pd.DataFrame, id_col: str | None = None) -> tuple[pd.DataFram
     for col in df.columns:
         s = df[col]
         for key, (lo, hi) in RANGES.items():
-            if (col == key or col.startswith(key + "_") or col.endswith("_" + key)) and pd.api.types.is_numeric_dtype(s):
+            if (col == key or col.startswith(key + "_") or col.endswith("_" + key)) and not re.search(r"percentile|zscore|z_score|_pct", col) and pd.api.types.is_numeric_dtype(s):
                 out = s[(s < lo) | (s > hi)]
                 if len(out):
                     rep.flag(f"'{col}': {len(out)} value(s) outside {lo}-{hi} (rows {list(out.index[:5])})")
@@ -152,6 +154,20 @@ def clean_data(df: pd.DataFrame, id_col: str | None = None) -> tuple[pd.DataFram
         else:
             nun = s.nunique(dropna=True)
             rep.types[col] = "binary" if nun == 2 else ("categorical" if nun <= 10 else "text")
+
+    if cluster_col and normalize_name(cluster_col) in df.columns:
+        c = df[normalize_name(cluster_col)]
+        rep.flag(f"{len(df)} rows come from {c.nunique()} unique '{normalize_name(cluster_col)}' values: repeated "
+                 f"episodes per patient are NOT independent; use patient-level data or clustered methods")
+    for col in df.columns:
+        s = df[col]
+        if col != id_col and pd.api.types.is_numeric_dtype(s) and s.notna().any() and set(s.dropna().unique()) == {1}:
+            rep.flag(f"'{col}': only the value 1 appears and the rest is blank; blanks may mean No/not done (confirm before filling)")
+
+    for col in df.columns:
+        if col != id_col and df[col].notna().any() and df[col].nunique(dropna=True) == 1 and not (
+                pd.api.types.is_numeric_dtype(df[col]) and set(df[col].dropna().unique()) == {1}):
+            rep.flag(f"'{col}': constant (always {df[col].dropna().iloc[0]!s}); cannot be analysed as a comparison")
 
     # missingness summary
     miss = df.isna().mean()
