@@ -148,7 +148,7 @@ def clean_data(df: pd.DataFrame, id_col: str | None = None) -> tuple[pd.DataFram
             rep.types[col] = "id"
         elif pd.api.types.is_numeric_dtype(s):
             nun = s.nunique(dropna=True)
-            rep.types[col] = "binary" if nun == 2 else ("categorical" if nun <= 5 and (s.dropna() % 1 == 0).all() else "continuous")
+            rep.types[col] = "binary" if nun == 2 else ("categorical" if nun <= 5 and nun <= len(s.dropna()) / 2 and (s.dropna() % 1 == 0).all() else "continuous")
         else:
             nun = s.nunique(dropna=True)
             rep.types[col] = "binary" if nun == 2 else ("categorical" if nun <= 10 else "text")

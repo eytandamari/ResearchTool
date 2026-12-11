@@ -57,3 +57,31 @@ def test_notebook_roundtrip(tmp_path):
     payload = code.split("DATA = '")[1].split("'")[0]
     back = pd.read_csv(io.StringIO(zlib.decompress(base64.b64decode(payload)).decode()))
     assert list(back.columns) == list(df.columns) and len(back) == len(df)
+
+
+def _messy_sheet():
+    # row0 banner, row1 coding notes, row2 column names, row3+ data
+    return pd.DataFrame([
+        ["Demographics", None, None, "Clinical", None, None],
+        [None, "Patient number", "1=male, 0=female", "0/1 for no/yes", "Systolic BP in mmHg", "Group"],
+        ["ID", "Age", "Sex", "Smoker", "SBP", "Group"],
+        [101, 34, 1, 0, 120, "A"],
+        [102, 51, 0, 1, 135, "B"],
+        [103, 47, 1, 1, 128, "A"],
+        [104, 62, 0, 0, 141, "B"],
+        [None, None, None, None, None, None],
+    ], dtype=object)
+
+
+def test_organize_multirow_header_and_codebook():
+    from researchtool.organize import organize, detect_layout
+    raw = _messy_sheet()
+    lay = detect_layout(raw)
+    assert lay.data_start == 3 and lay.header_rows[-1] == 2
+    df, lay = organize(raw)
+    assert list(df.columns) == ["id", "age", "sex", "smoker", "sbp", "group"]
+    assert len(df) == 4
+    assert list(df["sex"]) == ["Male", "Female", "Male", "Female"]
+    assert list(df["smoker"]) == ["No", "Yes", "Yes", "No"]
+    tidy, rep = clean_data(df, id_col="id")
+    assert rep.types["age"] == "continuous" and rep.types["sex"] == "binary"
