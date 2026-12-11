@@ -42,7 +42,14 @@ def logit_or(df: pd.DataFrame, outcome_col: str, event: str, predictors: list[st
             p = fisher_exact(ct.values)[1]
             info["note"] = "zero cell: Haldane-Anscombe corrected OR; p = Fisher exact"
             return pd.DataFrame([{"term": X.columns[0], "OR": or_, "CI low": lo, "CI high": hi, "p": p}]), info
-    fit = sm.Logit(d["_y"], sm.add_constant(d[X.columns])).fit(disp=0, maxiter=200)
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        fit = sm.Logit(d["_y"], sm.add_constant(d[X.columns])).fit(disp=0, maxiter=200)
+    bad = (not fit.mle_retvals.get("converged", True)) or not np.isfinite(fit.bse).all() or (fit.bse > 20).any()
+    if bad:
+        info["note"] = "did not converge: predictor (nearly) separates the groups; no valid odds ratio"
+        return pd.DataFrame([{"term": t, "OR": np.nan, "CI low": np.nan, "CI high": np.nan, "p": np.nan} for t in X.columns]), info
     ci = np.exp(fit.conf_int())
     for t in X.columns:
         rows.append({"term": t, "OR": float(np.exp(fit.params[t])), "CI low": float(ci.loc[t, 0]),

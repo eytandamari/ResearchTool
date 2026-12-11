@@ -123,3 +123,16 @@ def test_logit_or_recovers_effect_and_handles_zero_cell():
     df2 = pd.DataFrame({"flag": ["Yes"] * 5 + ["No"] * 20, "sev": ["Lo"] * 5 + ["Hi"] * 6 + ["Lo"] * 14})
     t2, i2 = logit_or(df2, "sev", "Hi", ["flag"])
     assert "Haldane" in i2["note"] and np.isfinite(t2.iloc[0]["OR"])
+
+
+def test_workflow_helpers():
+    from researchtool.workflow import one_episode_per_patient, table1_fdr, pick_variables
+    df = pd.DataFrame({"ep": [3, 1, 2, 4, 5, 6], "pt": [1, 1, 2, 3, 3, 4],
+                       "g": ["A", "A", "B", "B", "A", "B"], "x": [1.0, 2, 3, 4, 5, 9], "c": ["u"] * 6})
+    f = one_episode_per_patient(df, "pt", "ep")
+    assert list(f["ep"]) == [1, 2, 4, 6] and f["pt"].is_unique
+    assert list(one_episode_per_patient(df, "pt", "ep", keep="last")["ep"]) == [2, 3, 5, 6]
+    kept, why = pick_variables(f, "g", skip=["ep", "pt"])
+    assert kept == ["x"] and any("c: constant" in w for w in why)
+    t = table1_fdr(f, "g", ["x"])
+    assert "p (FDR-adjusted)" in t.columns
