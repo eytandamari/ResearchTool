@@ -56,12 +56,15 @@ def build_pipeline_notebook() -> nbf.NotebookNode:
             "                    'Albumin_(g/L)', 'Time_from_Sx_to_ER_(days)']   # odds ratios are per 1 unit for numbers\n"
             "\n"
             "# Columns to leave out of Table 1 (identifiers, things that are consequences of the group, ...)\n"
-            "EXCLUDE       = ['Episode_number', 'Patient_number', 'First_episode', 'Total_No._of_episodes']\n"
+            "EXCLUDE       = ['Episode_number', 'Patient_number', 'First_episode']\n"
             "MAX_MISSING   = 0.6                # skip columns with more missing than this\n"
             "\n"
             "# Layout overrides (0-based row numbers). Leave None to auto-detect, then check Step 2.\n"
             "HEADER_ROWS, NOTE_ROWS, DATA_START = None, None, None\n"
-            "CODEBOOK_EXTRA = {}   # e.g. {'Total_No._of_episodes': {'4': '4 or more'}} for notes the parser can't read\n"),
+            "CODEBOOK_EXTRA = {   # codes the parser could not read from the sheet itself\n"
+            "    'Total_No._of_episodes': {'0': '0', '1': '1', '2': '2', '3': '3', '4': '4 or more'},   # note in file: '3< = 4'\n"
+            "}\n"
+            "TOTAL_EPISODES_COL = 'Total_No._of_episodes'   # optional consistency check (leave '' to skip)\n"),
         md("## Step 2 · Upload and organize the Excel file"),
         code(
             "import pandas as pd, numpy as np\n"
@@ -83,6 +86,17 @@ def build_pipeline_notebook() -> nbf.NotebookNode:
             "tidy, lay = organize(raw, lay, CODEBOOK_EXTRA)\n"
             "df, rep = clean_data(tidy, id_col=ID_COL, cluster_col=PATIENT_COL or None)\n"
             "print('\\n'.join(lay.log)); print(); print(rep)"),
+        code(
+            "# Data consistency check: stated total episodes vs episodes actually recorded per patient\n"
+            "if TOTAL_EPISODES_COL and PATIENT_COL:\n"
+            "    tc, pc0 = normalize_name(TOTAL_EPISODES_COL), normalize_name(PATIENT_COL)\n"
+            "    num = df[tc].map(lambda v: np.nan if pd.isna(v) else float(str(v).split()[0]))\n"
+            "    or_more = df[tc].astype(str).str.contains('or more', case=False)\n"
+            "    g = pd.DataFrame({'patient': df[pc0], 'stated_total': num, 'or_more': or_more}).groupby('patient').agg(\n"
+            "        stated_total=('stated_total', 'max'), or_more=('or_more', 'max'), recorded=('stated_total', 'size'))\n"
+            "    bad = g[(g.stated_total < 1) | ((g.recorded > g.stated_total) & ~g.or_more)]\n"
+            "    print(f'{len(bad)} patient(s) with an inconsistent total (check these in the source file):')\n"
+            "    print(bad.to_string() if len(bad) else '  none')"),
         md("### What was fixed\n"
            "Download the before/after workbook: your original rows colour-coded, a map of every column, "
            "before/after values, and the log. **Check the 'REVIEW THESE' items above before trusting any result.**"),
