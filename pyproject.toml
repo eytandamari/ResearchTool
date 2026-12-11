@@ -1,0 +1,15 @@
+[project]
+name = "researchtool"
+version = "0.1.0"
+description = "Clinical-study statistics: data organizing, Table 1, and Colab notebook generation"
+requires-python = ">=3.10"
+dependencies = ["pandas", "scipy", "statsmodels", "nbformat", "openpyxl"]
+
+[tool.setuptools]
+packages = ["researchtool"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[project.scripts]
+researchtool = "researchtool.cli:main"
