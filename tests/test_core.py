@@ -109,3 +109,17 @@ def test_real_layout_banners_spans_and_semicolon_codes():
     assert "total_no_of_episodes" not in lay.codebook  # ambiguous '3< = 4' is not guessed
     assert df["total_no_of_episodes"].tolist() == [4, 2, 3]
     assert parse_codebook_text("3< = 4") == {}
+
+
+def test_logit_or_recovers_effect_and_handles_zero_cell():
+    from researchtool.logistic import logit_or
+    rng = np.random.default_rng(3)
+    n = 400
+    x = rng.normal(0, 1, n)
+    y = rng.random(n) < 1 / (1 + np.exp(-(0.7 * x - 1)))
+    df = pd.DataFrame({"x": x, "sev": np.where(y, "Hi", "Lo")})
+    t, info = logit_or(df, "sev", "Hi", ["x"])
+    assert 1.5 < t.iloc[0]["OR"] < 2.6 and info["n"] == n
+    df2 = pd.DataFrame({"flag": ["Yes"] * 5 + ["No"] * 20, "sev": ["Lo"] * 5 + ["Hi"] * 6 + ["Lo"] * 14})
+    t2, i2 = logit_or(df2, "sev", "Hi", ["flag"])
+    assert "Haldane" in i2["note"] and np.isfinite(t2.iloc[0]["OR"])
